@@ -33,6 +33,8 @@
   var stack = [];
   var showToken = 0;
   var autoplayNext = false;   // start a slideshow when the next asset view's first photos arrive
+  var launchAsset = null;     // assetId from a launchParams deep link, being sought in the timeline
+  var lastLaunchId = null;    // last assetId acted on, so polling doesn't re-open the same photo
 
   function view() { return stack[stack.length - 1]; }
 
@@ -620,7 +622,7 @@
     v.source = v.makeSource();
     grid.reset(renderAsset);
     setStatus('Loading photos', 'loading');
-    loadMore();
+    if (!v.skipLoad) { loadMore(); }
   }
 
   function fillCards(v, sections, restoreFocus) {
@@ -796,6 +798,91 @@
 
   /* A face picked in the viewer's details panel. The viewer has already closed. */
   function openPerson(p) { push(personView(p)); }
+
+  /* Deep link: launch with params {"assetId": "..."}; webOS sets
+     window.PalmSystem.launchParams, so poll for a new one. */
+  function currentLaunchParams() {
+    try {
+      var raw = (window.PalmSystem && window.PalmSystem.launchParams) || '';
+      if (typeof raw === 'string') { return raw ? JSON.parse(raw) : {}; }
+      return raw || {};
+    } catch (e) { return {}; }
+  }
+
+  function pollLaunchParams() {
+    if (!client || screen === 'setup') { return; }
+    var p = currentLaunchParams();
+    var id = p.assetId || null;
+    if (!id || id === lastLaunchId) { return; }
+    lastLaunchId = id;
+    openAssetById(id);
+  }
+
+  function openAssetById(id) {
+    if (screen === 'viewer') { Viewer.close(); }
+    launchAsset = id;
+    var v = photosView();
+    v.skipLoad = true; // seekLaunchAsset loads the months itself
+    stack = [v];
+    show(v, 0);
+    seekLaunchAsset(id);
+  }
+
+  function stopLaunchSeek() { launchAsset = null; }
+
+  function findLaunchAsset() {
+    for (var i = 0; i < grid.items.length; i++) {
+      if (grid.items[i].id === launchAsset) { return i; }
+    }
+    return -1;
+  }
+
+  /* Load the month before the asset's and its own; older months load on
+     demand. Fall back to walking if the asset isn't in its month. */
+  function seekLaunchAsset(id) {
+    var done = 0, month = null, list = null;
+    function proceed() {
+      if (launchAsset !== id) { return; }
+      if (done < 2) { return; }
+      if (!month || !list) { walkLaunchAsset(); return; }
+      var i, target = -1;
+      for (i = 0; i < list.length; i++) {
+        if (String(list[i].timeBucket).substr(0, 7) === month) { target = i; break; }
+      }
+      if (target < 0) { walkLaunchAsset(); return; }
+      var src = view().source;
+      if (!src) { walkLaunchAsset(); return; }
+      src.next = Math.max(0, target - 1);
+      loadRange(target);
+    }
+    client.asset(id, function (err, a) {
+      if (launchAsset === id) { month = err || !a ? null : String(a.localDateTime || a.fileCreatedAt || '').substr(0, 7); }
+      done++; proceed();
+    });
+    client.buckets(photosFilter(), function (err, l) { list = err ? null : l; done++; proceed(); });
+  }
+
+  function loadRange(end) {
+    var v = view(), idx;
+    if (!launchAsset || !v || v.kind !== 'assets') { stopLaunchSeek(); return; }
+    idx = findLaunchAsset();
+    if (idx >= 0) { stopLaunchSeek(); openViewer(idx, false); return; }
+    if (v.source.next > end) { walkLaunchAsset(); return; }
+    loadMore(function () { loadRange(end); });
+  }
+
+  function walkLaunchAsset() {
+    var v = view(), idx;
+    if (!launchAsset || !v || v.kind !== 'assets') { stopLaunchSeek(); return; }
+    idx = findLaunchAsset();
+    if (idx >= 0) { stopLaunchSeek(); openViewer(idx, false); return; }
+    if (v.source && v.source.done) {
+      stopLaunchSeek();
+      setStatus('Photo not found in the timeline', 'error');
+      return;
+    }
+    loadMore(function () { walkLaunchAsset(); });
+  }
 
   function openViewer(index, autoplay) {
     var v = view();
@@ -1277,6 +1364,7 @@
     U.$('mode-login').onclick = function () { setMode('login'); };
     U.$('mode-key').onclick = function () { setMode('key'); };
     document.addEventListener('keydown', onKey, false);
+    setInterval(pollLaunchParams, 200);
 
     server = Store.get('server', '');
     key = Store.get('apiKey', '');

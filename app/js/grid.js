@@ -12,8 +12,8 @@ var Grid = (function () {
   'use strict';
 
   var BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-  var LOAD_SCREENS = 1;   // load images this many screens above and below the view
-  var KEEP_SCREENS = 4;   // release loaded images further away than this
+  var LOAD_SCREENS = 1.5; // load images this many screens above and below the view
+  var KEEP_SCREENS = 3;   // release loaded images further away than this
   var MORE_SCREENS = 1.5; // ask for more items when the end is this close
   var GAP = 4;            // px between photos (2px margin each side)
 
@@ -50,6 +50,7 @@ var Grid = (function () {
     this.ratios = [];     // item index -> width / height (photos), or 0
     this.rows = [];       // screen rows: {start, end, top}
     this.rowOf = [];      // item index -> row index
+    this.geo = [];        // item index -> {top, left, w, h}
     this.loaded = {};
     this.focus = 0;
     this.active = !!this.active;
@@ -85,7 +86,7 @@ var Grid = (function () {
     last.count += items.length;
     last.el.appendChild(frag);
     this.size(last);
-    this.layout();
+    this.layout(last.start);
     this.hydrate();
   };
 
@@ -225,16 +226,25 @@ var Grid = (function () {
   /* Positions are read here, once per layout (new photos, a new screen size), and kept
      in this.geo. Reading offsetTop after a focus change makes the old engine lay out the
      whole grid again, which made every key press slow on a big library. */
+  /* Measure every tile: detaching and re-attaching sections shifts positions,
+     so cached geometry goes stale. Only attached tiles are measured. */
   Grid.prototype.layout = function () {
-    var top = null, row = null, i, el, g;
+    var top = null, row = null, i, el, g, start = 0;
+    this.geo = [];
     this.rows = [];
     this.rowOf = [];
-    this.geo = [];
     for (i = 0; i < this.sections.length; i++) { this.sections[i].top = this.sections[i].el.offsetTop; }
-    for (i = 0; i < this.tiles.length; i++) {
+    for (i = start; i < this.tiles.length; i++) {
       el = this.tiles[i];
       g = { top: el.offsetTop, left: el.offsetLeft, w: el.offsetWidth, h: el.offsetHeight };
-      this.geo.push(g);
+      this.geo[i] = g;
+    }
+    for (i = 0; i < this.sections.length; i++) {
+      var last = this.sections[i].start + this.sections[i].count - 1;
+      this.sections[i].h = last >= 0 && this.geo[last] ? this.geo[last].top + this.geo[last].h - this.sections[i].top : 0;
+    }
+    for (i = 0; i < this.geo.length; i++) {
+      g = this.geo[i];
       if (g.top !== top) {
         row = { start: i, end: i + 1, top: g.top, bottom: g.top + g.h };
         this.rows.push(row);
@@ -257,6 +267,9 @@ var Grid = (function () {
   };
 
   Grid.prototype.hydrate = function () {
+    var now = Date.now();
+    if (now - (this.lastHydrate || 0) < 250) { return; } // don't rescan on every key press
+    this.lastHydrate = now;
     var h = this.box.clientHeight, top = this.box.scrollTop, r, i, img, src, k, y, last;
     var from = top - h * LOAD_SCREENS, to = top + h * (1 + LOAD_SCREENS);
     if (!this.rows.length || !h) { return; }
@@ -284,6 +297,7 @@ var Grid = (function () {
 
     last = this.geo[this.geo.length - 1];
     if (last.top < top + h * (1 + MORE_SCREENS) && this.opts.onNeedMore) { this.opts.onNeedMore(); }
+    this.prune();
   };
 
   Grid.prototype.setActive = function (on) {
@@ -301,17 +315,77 @@ var Grid = (function () {
     if (this.opts.onFocus) { this.opts.onFocus(this.items[i], i); }
   };
 
+  /* Sections far off screen are swapped for a same-height placeholder, so
+     only a few screens of tiles stay in the DOM. Positions don't move, so
+     the cached geometry stays valid; ensureAttached puts a section back. */
+  Grid.prototype.detach = function (s) {
+    if (s.detached || !s.el.parentNode) { return; }
+    var ph = document.createElement('div');
+    ph.className = 'section-placeholder';
+    ph.style.height = s.h + 'px';
+    s.el.parentNode.insertBefore(ph, s.el);
+    s.el.parentNode.removeChild(s.el);
+    s.ph = ph;
+    s.detached = true;
+    for (var i = s.start, end = s.start + s.count; i < end; i++) {
+      if (this.loaded[i]) {
+        U.removeClass(this.tiles[i].firstChild, 'in');
+        this.tiles[i].firstChild.src = BLANK;
+        delete this.loaded[i];
+      }
+    }
+  };
+
+  Grid.prototype.ensureAttached = function (i) {
+    var s = this.sections[this.secOf[i]];
+    if (!s || !s.detached) { return; }
+    if (s.ph && s.ph.parentNode) {
+      s.ph.parentNode.insertBefore(s.el, s.ph);
+      s.ph.parentNode.removeChild(s.ph);
+    } else {
+      // Placeholder gone (e.g. after a reset): put the section back before
+      // the next attached one, or at the end.
+      var next = null;
+      for (var j = this.sections.indexOf(s) + 1; j < this.sections.length; j++) {
+        if (!this.sections[j].detached) { next = this.sections[j].el; break; }
+      }
+      if (next) { this.box.insertBefore(s.el, next); } else { this.box.appendChild(s.el); }
+    }
+    s.ph = null;
+    s.detached = false;
+    this.layout(s.start);
+  };
+
+  Grid.prototype.prune = function () {
+    var h = this.box.clientHeight, top = this.box.scrollTop, i, s;
+    if (!h) { return; }
+    for (i = 0; i < this.sections.length; i++) {
+      s = this.sections[i];
+      if (!s.detached && i !== this.secOf[this.focus] && (s.top > top + h * 5 || s.top + s.h < top - h * 3)) { this.detach(s); }
+    }
+  };
+
   Grid.prototype.reveal = function (i) {
-    var g = this.geo[i], box = this.box, pad = 24, s = this.sections[this.secOf[i]];
+    this.ensureAttached(i);
+    var el = this.tiles[i];
+    // Cached geometry goes stale after detach/re-attach; measure the
+    // focused tile directly so the scroll lands on it.
+    var g = { top: el.offsetTop, left: el.offsetLeft, w: el.offsetWidth, h: el.offsetHeight };
+    this.geo[i] = g;
+    var box = this.box, pad = 24, s = this.sections[this.secOf[i]], scrolled = false;
     // On a section's first row, bring its title into view too.
     var top = (g.top === this.geo[s.start].top ? s.top : g.top) - pad;
     var bottom = g.top + g.h + pad;
     if (top < box.scrollTop) {
       box.scrollTop = top;
+      scrolled = true;
     } else if (bottom > box.scrollTop + box.clientHeight) {
       box.scrollTop = bottom - box.clientHeight;
+      scrolled = true;
     }
-    this.hydrate(); // the scroll handler is throttled; load straight away for key presses
+    // hydrate() rescans every loaded tile; only worth it when the viewport
+    // actually moved, not on every key press inside the visible rows.
+    if (scrolled) { this.hydrate(); }
   };
 
   /* Moves focus by screen rows, to the tile nearest the current one sideways. */
