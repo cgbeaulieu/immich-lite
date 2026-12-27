@@ -17,7 +17,7 @@ What that means for the code:
 | IntersectionObserver | no (Chrome 51) | lazy loading worked out from `scrollTop` and row height |
 | CSS grid, custom properties | no | floats and absolute positioning |
 | flexbox, `object-fit`, `classList`, transforms | yes | used (with `-webkit-` prefixes kept for safety) |
-| WebP in `<img>` | yes | immich's default webp thumbnails work |
+| WebP in `<img>` | yes | immich's default webp thumbnails work; if a thumbnail fails anyway, `thumb.js` draws its preview instead |
 | `<video>` with H.264 MP4 | yes (hardware decoder, one at a time) | immich's transcoded playback file; a video is unloaded (`removeAttribute('src')` + `load()`) as soon as it's left |
 
 `capabilities.html` is still useful to run once in the TV browser to double-check, but it no longer blocks anything.
@@ -32,6 +32,7 @@ app/                 the webOS app (packaged as the IPK later)
   js/util.js         key codes, DOM helpers, localStorage wrapper
   js/immich.js       immich REST client (XHR)
   js/grid.js         focusable grid: packed sections (days, Explore rows), lazy images
+  js/thumb.js        draws the large preview when a thumbnail fails
   js/viewer.js       full-screen viewer, slideshow, favorite toggle
   js/details.js      the viewer's details panel: info, people, star rating, add to album
   js/settings.js     settings page and stored preferences

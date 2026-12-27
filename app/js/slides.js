@@ -102,6 +102,7 @@ var Slides = (function () {
     for (i = 0; i < sources.length; i++) {
       (function (s, i) {
         var c = el('div', 'sl-card'), img = el('img'), ic = el('div', 'sl-icon');
+        img.onerror = function () { Thumb.failed(img); };
         img.src = s.cover || Grid.BLANK;
         c.appendChild(img);
         ic.innerHTML = Icons.svg(s.icon || 'photos');

@@ -44,6 +44,8 @@ var MapView = (function () {
     tileLayer.className = 'map-tiles';
     markerLayer = document.createElement('div');
     markerLayer.className = 'map-markers';
+    // Image errors don't bubble, so catch them on the way down.
+    markerLayer.addEventListener('error', function (e) { Thumb.failed(e.target); }, true);
     info = document.createElement('div');
     info.className = 'map-info';
     box.appendChild(tileLayer);

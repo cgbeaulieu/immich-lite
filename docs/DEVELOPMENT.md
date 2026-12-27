@@ -19,7 +19,7 @@ python tools/devserver.py --mock
 
 Open `http://localhost:8000/` on this PC, or `http://<this-pc>:8000/` in the TV's web browser. Leave the server address as filled in and sign in (in mock mode any email and password work, except the password `wrong`). On a PC keyboard, Esc is Back and Enter is OK. The engine probe is at `/capabilities.html` on the same server.
 
-The mock's videos all play the same tiny 6-second clip (built by the dev server, no files needed), except December 2025's, which fail on purpose to show the "can't play" fallback.
+The mock's videos all play the same tiny 6-second clip (built by the dev server, no files needed), except December 2025's, which fail on purpose to show the "can't play" fallback. With `--bad-thumbs` the small thumbnails come back unreadable, as WebP does on a TV engine without it, to try the fallback in `app/js/thumb.js`.
 
 Phone sign-in works here too: the dev server offers the TV service's calls under `/pair/`, so the
 QR code on the PC's sign-in screen opens on a phone on the same Wi-Fi (Windows may ask to let Python
