@@ -33,6 +33,7 @@ var Viewer = (function () {
   }
 
   /* o: {items, index, urlFor(item), more(cb(gotMore)), onClose(index), autoplay, shuffle,
+         stackPhoto (the id of a photo in that item's stack to start on),
          toggleFavorite(item, cb(err)), client (for the details panel), openPerson(person)}.
      o.items may be the grid's live array, so months loaded later show up here too. */
   function open(o) {
@@ -45,7 +46,12 @@ var Viewer = (function () {
     show(o.index, 1);
     playing = false;
     setPlaying(!!o.autoplay);
-    if (videoItem && !o.autoplay) { playVideo(); } // a video picked in the grid starts playing
+    if (o.stackPhoto && o.stackPhoto !== o.items[o.index].id) {
+      if (stopVideo()) { setPlaying(false, true); } // the stack's primary, not what was asked for
+      showInStack(o.stackPhoto);
+    } else if (videoItem && !o.autoplay) {
+      playVideo(); // a video picked in the grid starts playing
+    }
   }
 
   function close() {
@@ -297,28 +303,42 @@ var Viewer = (function () {
     renderHint();
   }
 
-  function stepStack(dir) {
-    var token = stackToken, m;
+  /* cb() once the members of the photo's stack are here. False if it isn't a stack. */
+  function withStack(cb) {
+    var token = stackToken;
     if (!opts || !stackItem || !opts.stack) { return false; }
-    if (!stackList) {
-      if (stackBusy) { return true; }
-      stackBusy = true;
-      opts.stack(stackItem, function (err, list) {
-        if (!opts || token !== stackToken) { return; } // moved to another photo meanwhile
-        stackBusy = false;
-        if (err) { return toast(err.message); }
-        if (list.length < 2) { return toast('This stack has no other photos'); }
-        stackList = list;
-        stepStack(dir);
-      });
-      return true;
-    }
-    stackPos = (stackPos + dir + stackList.length) % stackList.length;
-    m = stackList[stackPos];
+    if (stackList) { cb(); return true; }
+    if (stackBusy) { return true; }
+    stackBusy = true;
+    opts.stack(stackItem, function (err, list) {
+      if (!opts || token !== stackToken) { return; } // moved to another photo meanwhile
+      stackBusy = false;
+      if (err) { return toast(err.message); }
+      if (list.length < 2) { return toast('This stack has no other photos'); }
+      stackList = list;
+      cb();
+    });
+    return true;
+  }
+
+  function stepStack(dir) {
+    return withStack(function () { showMember((stackPos + dir + stackList.length) % stackList.length); });
+  }
+
+  function showInStack(id) {
+    withStack(function () {
+      for (var i = 0; i < stackList.length; i++) {
+        if (stackList[i].id === id) { return showMember(i); }
+      }
+    });
+  }
+
+  function showMember(pos) {
+    var m = stackList[pos];
+    stackPos = pos;
     status.textContent = m.isImage ? '' : 'A video in this stack, shown as a still';
     drawStack();
     loadPhoto(opts.urlFor(m));
-    return true;
   }
 
   /* Down: the details panel. It hides the info bar while it's open, and pauses a

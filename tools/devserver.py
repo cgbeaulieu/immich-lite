@@ -703,6 +703,12 @@ class Mock:
             "description": "Fun day out with everyone" if h % 5 == 0 else "",
             "rating": RATINGS.get(asset_id, [None, None, None, 3, 5][h // 19 % 5]),
         }
+        stack = None  # like immich: which stack it's in, if any
+        for a in self.assets(month):
+            if a["id"] == asset_id and a.get("stack_of"):
+                primary = a["stack_of"][len("stack-"):]
+                members = [b for b in self.assets(month) if b.get("stack_of") == a["stack_of"]]
+                stack = {"id": a["stack_of"], "primaryAssetId": primary, "assetCount": len(members)}
         return {
             "id": asset_id, "type": "IMAGE" if img else "VIDEO", "ownerId": "mock-user",
             "originalFileName": ("IMG_%04d.%s" % (h % 10000, "JPG" if img else "MOV")),
@@ -712,7 +718,7 @@ class Mock:
             "createdAt": taken, "updatedAt": taken, "duration": None if img else 12000,
             "width": w, "height": ht, "isFavorite": FAVORITES.get(asset_id, i % 7 == 3),
             "isArchived": False, "isTrashed": False, "isOffline": False, "isEdited": False, "hasMetadata": True,
-            "visibility": "timeline", "livePhotoVideoId": None, "stack": None, "tags": [],
+            "visibility": "timeline", "livePhotoVideoId": None, "stack": stack, "tags": [],
             "exifInfo": exif, "people": [self.person(p) for p in people],
         }
 
