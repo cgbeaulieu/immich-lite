@@ -81,6 +81,19 @@ TV=root@192.168.1.50 TV_KEY=~/webos_key sh tools/tv_deploy.sh dist/com.cgbeaulie
 
 Bump the version in `app/appinfo.json` and `service/package.json` for each build.
 
+## Opening a photo from another app
+
+Another app can open a photo on the TV by launching immich lite with the photo's immich asset id:
+
+```bash
+npx -y -p @webos-tools/cli ares-launch --device <your-tv> com.cgbeaulieu.immichlite --params '{"assetId":"<asset id>"}'
+```
+
+The same parameters work with `luna://com.webos.applicationManager/launch`. The photo opens full
+screen, and Left/Right go on to the photos taken around it. Photos shows the timeline from a month
+after the photo; choose Photos in the sidebar to go back to the newest. A photo that isn't in the
+timeline, such as an archived one, opens by itself.
+
 ## Releasing
 
 Push a version tag. GitHub Actions (`.github/workflows/release.yml`) puts the version in

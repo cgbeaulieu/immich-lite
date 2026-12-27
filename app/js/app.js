@@ -33,8 +33,6 @@
   var stack = [];
   var showToken = 0;
   var autoplayNext = false;   // start a slideshow when the next asset view's first photos arrive
-  var launchAsset = null;     // assetId from a launchParams deep link, being sought in the timeline
-  var lastLaunchId = null;    // last assetId acted on, so polling doesn't re-open the same photo
 
   function view() { return stack[stack.length - 1]; }
 
@@ -569,7 +567,8 @@
     return true;
   }
 
-  function show(v, restoreFocus) {
+  /* wait: an asset view that starts empty; the caller loads it (see openLinked). */
+  function show(v, restoreFocus, wait) {
     var token = ++showToken;
     U.$('when').textContent = '';
     setStatus('');
@@ -622,7 +621,7 @@
     v.source = v.makeSource();
     grid.reset(renderAsset);
     setStatus('Loading photos', 'loading');
-    if (!v.skipLoad) { loadMore(); }
+    if (!wait) { loadMore(); }
   }
 
   function fillCards(v, sections, restoreFocus) {
@@ -646,14 +645,14 @@
     var v = view(), src = v && v.source;
     if (!v || v.kind !== 'assets' || !src || src.done) { if (cb) { cb(false); } return; }
     if (src.busy) {
-      if (cb) { setTimeout(function () { loadMore(cb); }, 300); }
+      if (cb) { setTimeout(function () { if (view() === v && v.source === src) { loadMore(cb); } }, 300); }
       return;
     }
     src.more(function (err, items) {
       var first;
       if (view() !== v || v.source !== src) { return; } // user moved on meanwhile
       if (err) { showError(err); if (cb) { cb(false); } return; }
-      if (Settings.get('showVideos') === 'hide') {
+      if (Settings.get('showVideos') === 'hide' && !v.anyVideo) {
         items = items.filter(function (it) { return it.isImage; });
       }
       first = grid.items.length === 0;
@@ -799,98 +798,143 @@
   /* A face picked in the viewer's details panel. The viewer has already closed. */
   function openPerson(p) { push(personView(p)); }
 
-  /* Deep link: launch with params {"assetId": "..."}; webOS sets
-     window.PalmSystem.launchParams, so poll for a new one. */
-  function currentLaunchParams() {
-    try {
-      var raw = (window.PalmSystem && window.PalmSystem.launchParams) || '';
-      if (typeof raw === 'string') { return raw ? JSON.parse(raw) : {}; }
-      return raw || {};
-    } catch (e) { return {}; }
+  // ---------- photos opened from another app ----------
+
+  /* Another app on the network can open a photo here by launching this app with
+     {"assetId": "<immich asset id>"}, e.g. to send a photo from a phone to the TV.
+
+     While the app runs, webOS announces each launch with a webOSRelaunch event, also
+     when it's for the same photo again. launchParams is read as well, for the launch that
+     started the app and for TVs that don't send the event. The two can report the same
+     launch, so a repeat within REPEAT_MS is dropped. */
+  var LAUNCH_POLL_MS = 500;
+  var REPEAT_MS = 3000;
+  var launchParamsId = null;  // the asset id launchParams held when last read
+  var linkedId = null;        // a photo asked for but not opened yet
+  var lastLink = { id: null, at: 0 };
+
+  /* The asset id in launch parameters (JSON text or an object), or null. */
+  function launchId(params) {
+    if (typeof params === 'string') {
+      try { params = JSON.parse(params); } catch (e) { return null; }
+    }
+    return params && typeof params.assetId === 'string' && params.assetId || null;
+  }
+
+  function askForPhoto(id) {
+    var now = Date.now(), age = now - lastLink.at;
+    if (!id || (id === lastLink.id && age >= 0 && age < REPEAT_MS)) { return; }
+    lastLink = { id: id, at: now };
+    linkedId = id;
+  }
+
+  function onLaunchEvent(e) {
+    askForPhoto(launchId(e.detail));
+    openLinked();
   }
 
   function pollLaunchParams() {
-    if (!client || screen === 'setup') { return; }
-    var p = currentLaunchParams();
-    var id = p.assetId || null;
-    if (!id || id === lastLaunchId) { return; }
-    lastLaunchId = id;
-    openAssetById(id);
+    var id = launchId(window.PalmSystem && window.PalmSystem.launchParams);
+    if (id !== launchParamsId) {
+      launchParamsId = id;
+      askForPhoto(id);
+    }
+    return openLinked();
   }
 
-  function openAssetById(id) {
+  /* Opens the photo asked for, if any. Until the app is signed in and knows where to send
+     its calls (apiBase, see net.js), the photo waits. Returns true if it's opening one. */
+  function openLinked() {
+    var id = linkedId;
+    if (!id || !client || !client.apiBase || screen === 'setup') { return false; }
+    linkedId = null;
+    openAsset(id);
+    return true;
+  }
+
+  /* The first page after starting or signing in: a photo from another app, or Photos. */
+  function openHome() {
+    if (!pollLaunchParams()) { openRail('photos'); }
+  }
+
+  /* Shows a photo in Photos, among the photos taken around it. Its month and the one after
+     it (just above it on the page) are loaded; older ones follow as usual. A photo that
+     Photos leaves out (archived, a hidden video...) opens by itself. */
+  function openAsset(id) {
+    var c = client, v = photosView(), src, asset = null, months = null, error = null, end = -1, pending = 2;
     if (screen === 'viewer') { Viewer.close(); }
-    launchAsset = id;
-    var v = photosView();
-    v.skipLoad = true; // seekLaunchAsset loads the months itself
+    autoplayNext = false;
     stack = [v];
-    show(v, 0);
-    seekLaunchAsset(id);
-  }
+    show(v, 0, true);
+    setZone('panel');
+    setStatus('Opening the photo', 'loading');
+    src = v.source;
 
-  function stopLaunchSeek() { launchAsset = null; }
+    // Whether the user is still waiting for this photo, not on another page or photo.
+    function current() { return client === c && view() === v && v.source === src && screen === 'browse'; }
 
-  function findLaunchAsset() {
-    for (var i = 0; i < grid.items.length; i++) {
-      if (grid.items[i].id === launchAsset) { return i; }
-    }
-    return -1;
-  }
-
-  /* Load the month before the asset's and its own; older months load on
-     demand. Fall back to walking if the asset isn't in its month. */
-  function seekLaunchAsset(id) {
-    var done = 0, month = null, list = null;
-    function proceed() {
-      if (launchAsset !== id) { return; }
-      if (done < 2) { return; }
-      if (!month || !list) { walkLaunchAsset(); return; }
-      var i, target = -1;
-      for (i = 0; i < list.length; i++) {
-        if (String(list[i].timeBucket).substr(0, 7) === month) { target = i; break; }
+    function ready() {
+      var month, i;
+      if (--pending) { return; }
+      if (!current()) {
+        // A slideshow started meanwhile: fill the page behind it, as show() would have.
+        if (client === c && view() === v && v.source === src) { loadMore(); }
+        return;
       }
-      if (target < 0) { walkLaunchAsset(); return; }
-      var src = view().source;
-      if (!src) { walkLaunchAsset(); return; }
-      src.next = Math.max(0, target - 1);
-      loadRange(target);
+      if (error) {
+        if (error.status === 401) { linkedId = c.token ? id : null; } // open it after signing in again
+        else { error.message = 'Could not open the photo: ' + error.message; }
+        return showError(error);
+      }
+      month = String(asset.localDateTime || asset.fileCreatedAt || '').substr(0, 7);
+      for (i = 0; i < months.length; i++) {
+        if (String(months[i].timeBucket).substr(0, 7) === month) { end = i; break; }
+      }
+      if (end === -1) { return openAlone(); }
+      src.buckets = months;
+      src.next = Math.max(0, end - 1);
+      seek();
     }
-    client.asset(id, function (err, a) {
-      if (launchAsset === id) { month = err || !a ? null : String(a.localDateTime || a.fileCreatedAt || '').substr(0, 7); }
-      done++; proceed();
-    });
-    client.buckets(photosFilter(), function (err, l) { list = err ? null : l; done++; proceed(); });
-  }
 
-  function loadRange(end) {
-    var v = view(), idx;
-    if (!launchAsset || !v || v.kind !== 'assets') { stopLaunchSeek(); return; }
-    idx = findLaunchAsset();
-    if (idx >= 0) { stopLaunchSeek(); openViewer(idx, false); return; }
-    if (v.source.next > end) { walkLaunchAsset(); return; }
-    loadMore(function () { loadRange(end); });
-  }
-
-  function walkLaunchAsset() {
-    var v = view(), idx;
-    if (!launchAsset || !v || v.kind !== 'assets') { stopLaunchSeek(); return; }
-    idx = findLaunchAsset();
-    if (idx >= 0) { stopLaunchSeek(); openViewer(idx, false); return; }
-    if (v.source && v.source.done) {
-      stopLaunchSeek();
-      setStatus('Photo not found in the timeline', 'error');
-      return;
+    function seek() {
+      // Photos shows a stack as its primary photo; the viewer then steps to the one asked for.
+      var shown = asset.stack && asset.stack.primaryAssetId || id, i;
+      for (i = 0; i < grid.items.length; i++) {
+        if (grid.items[i].id === shown) { return openViewer(i, false, id); }
+      }
+      if (src.next > end) { return openAlone(); }
+      loadMore(function (got) {
+        if (!current()) { return; }
+        if (!got && src.next <= end) { return; } // it failed; loadMore shows why
+        seek();
+      });
     }
-    loadMore(function () { walkLaunchAsset(); });
+
+    function openAlone() {
+      var one = staticView('photos', 'Photo', [{
+        id: asset.id, isImage: asset.type !== 'VIDEO', isFavorite: !!asset.isFavorite,
+        date: String(asset.localDateTime || '').substr(0, 10), duration: 0,
+        ratio: asset.width > 0 && asset.height > 0 ? asset.width / asset.height : 1
+      }]);
+      one.anyVideo = true; // asked for by name, so shown even with videos hidden
+      stack = [photosView(), one];
+      show(one, 0);
+      openViewer(0, false);
+    }
+
+    c.asset(id, function (err, a) { error = error || err; asset = a; ready(); });
+    c.buckets(photosFilter(), function (err, list) { error = error || err; months = list || []; ready(); });
   }
 
-  function openViewer(index, autoplay) {
+  /* stackPhoto: the id of a stack's member to start on, instead of its primary photo. */
+  function openViewer(index, autoplay, stackPhoto) {
     var v = view();
     screen = 'viewer';
     Viewer.open({
       items: grid.items,
       index: index,
       autoplay: autoplay,
+      stackPhoto: stackPhoto,
       urlFor: function (it) { return client.thumbUrl(it.id, 'preview'); },
       videoUrlFor: function (it) { return client.videoUrl(it.id); },
       more: loadMore,
@@ -1228,7 +1272,7 @@
     U.$('password').value = '';
     if (document.activeElement && document.activeElement.blur) { document.activeElement.blur(); }
     showScreen('browse');
-    openRail('photos');
+    openHome();
     loadAccountName();
   }
 
@@ -1364,7 +1408,9 @@
     U.$('mode-login').onclick = function () { setMode('login'); };
     U.$('mode-key').onclick = function () { setMode('key'); };
     document.addEventListener('keydown', onKey, false);
-    setInterval(pollLaunchParams, 200);
+    document.addEventListener('webOSLaunch', onLaunchEvent, false);
+    document.addEventListener('webOSRelaunch', onLaunchEvent, false);
+    setInterval(pollLaunchParams, LAUNCH_POLL_MS);
 
     server = Store.get('server', '');
     key = Store.get('apiKey', '');
@@ -1376,7 +1422,7 @@
       setStatus('Connecting', 'loading');
       Net.via(server, function (apiBase) {
         client.apiBase = apiBase;
-        openRail('photos');
+        openHome();
         loadAccountName();
       });
     } else {
