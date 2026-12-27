@@ -102,6 +102,7 @@ var Slides = (function () {
     for (i = 0; i < sources.length; i++) {
       (function (s, i) {
         var c = el('div', 'sl-card'), img = el('img'), ic = el('div', 'sl-icon');
+        img.onerror = function () { Thumb.failed(img, function () { return offCentre(c); }); };
         img.src = s.cover || Grid.BLANK;
         c.appendChild(img);
         ic.innerHTML = Icons.svg(s.icon || 'photos');
@@ -121,6 +122,11 @@ var Slides = (function () {
         }
       })(sources[i], i);
     }
+  }
+
+  /* How far a card is from the middle of the visible part of the row. */
+  function offCentre(c) {
+    return Math.abs(c.offsetLeft + c.offsetWidth / 2 - (strip.shift || 0) - rowEl.clientWidth / 2);
   }
 
   function pointer() { if (handlers && handlers.onPointer) { handlers.onPointer(); } }
@@ -196,7 +202,12 @@ var Slides = (function () {
     return false;
   }
 
-  function close() { token++; clearTimeout(heroTimer); }
+  /* The next open() rebuilds the page, so the covers can go now. */
+  function close() {
+    token++;
+    clearTimeout(heroTimer);
+    for (var i = 0; i < cards.length; i++) { cards[i].img.onerror = null; Thumb.release(cards[i].img); }
+  }
 
   return { open: open, close: close, setActive: setActive, key: key };
 })();

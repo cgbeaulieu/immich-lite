@@ -182,6 +182,10 @@ b { font-weight: bold; }
   -webkit-transition: opacity 0.3s; transition: opacity 0.3s;
 }
 .tile .thumb.in { opacity: 1; }
+/* Drawn over a thumbnail the TV can't show (thumb.js), with the same corners. */
+.thumb-canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border-radius: inherit; }
+.tile.card .thumb-canvas { height: 306px; border-radius: 14px; }
+.tile.overlay .thumb-canvas { border-radius: 0; }
 .tile.focused { z-index: 3; -webkit-transform: scale(1.04); transform: scale(1.04);
   box-shadow: 0 0 0 4px #a9c4ff; }
 

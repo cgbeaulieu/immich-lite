@@ -233,6 +233,8 @@ class Server(http.server.ThreadingHTTPServer):
 # {"dir", "photos": [{"thumb", "preview", "ratio"}], "faces": [file per PEOPLE entry], "slot": {asset id: index}}.
 # None shows coloured squares instead.
 STOCK = None
+# --bad-thumbs: small thumbnails come back unreadable, as WebP does on an engine without it.
+BAD_THUMBS = False
 FULL_CACHE = {}  # preview file -> the enlarged JPEG served as its original (the last few)
 
 FAVORITES = {}  # asset id -> bool, set through PUT /api/assets while the mock runs
@@ -429,6 +431,8 @@ class Mock:
                 # keeping the query (the key) but not the size.
                 query = [(k, v) for k, vs in self.query.items() if k != "size" for v in vs]
                 return self.redirect("original?" + "&".join("%s=%s" % (quote(k), quote(v)) for k, v in query))
+            if BAD_THUMBS and not big:
+                return self.image(b"not an image", "image/webp")
             if STOCK:
                 return self.jpeg(self.photo_of(asset_id)["preview" if big else "thumb"])
             return self.svg(1440 if big else 250, 960 if big else 250,
@@ -895,8 +899,12 @@ def main():
     p.add_argument("--mock", action="store_true", help="serve a fake library instead of proxying")
     p.add_argument("--photos", metavar="DIR",
                    help="with --mock, show real photos from a folder made by tools/stock_photos.py")
+    p.add_argument("--bad-thumbs", action="store_true",
+                   help="with --mock, send thumbnails no browser can show, to try the app's fallback")
     p.add_argument("--port", type=int, default=8000)
     args = p.parse_args()
+    global BAD_THUMBS
+    BAD_THUMBS = args.bad_thumbs
     if not args.mock and not args.immich:
         p.error("give --immich URL (or IMMICH_URL), or use --mock")
     if args.photos:

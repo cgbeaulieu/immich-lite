@@ -45,6 +45,7 @@ var Grid = (function () {
     this.lastHydrate = 0;
     this.box.innerHTML = '';
     this.box.scrollTop = 0;
+    for (var k in this.loaded) { if (this.loaded.hasOwnProperty(k)) { Thumb.release(this.tiles[k].firstChild); } }
     this.render = render;
     this.items = [];
     this.tiles = [];
@@ -160,7 +161,13 @@ var Grid = (function () {
     img.className = 'thumb';
     img.src = BLANK;
     img.setAttribute('data-src', r.thumb || '');
-    img.onerror = function () { if (img.src !== BLANK) { img.src = BLANK; } };
+    // The TV can't show it: the large preview instead, nearest the middle of the screen first.
+    img.onerror = function () {
+      Thumb.failed(img, function () {
+        var g = self.geo[index];
+        return g ? Math.abs(g.top + g.h / 2 - self.box.scrollTop - self.box.clientHeight / 2) : 0;
+      });
+    };
     img.onload = function () { if (img.src !== BLANK) { U.addClass(img, 'in'); } }; // fade in
     tile.appendChild(img);
     this.addMarks(tile, r);
@@ -332,6 +339,7 @@ var Grid = (function () {
         if (y < top - h * KEEP_SCREENS || y > top + h * (1 + KEEP_SCREENS)) {
           U.removeClass(this.tiles[k].firstChild, 'in');
           this.tiles[k].firstChild.src = BLANK;
+          Thumb.release(this.tiles[k].firstChild);
           delete this.loaded[k];
         }
       }
